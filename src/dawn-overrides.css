@@ -1,0 +1,47 @@
+/*
+ * @dawn-studio/astryx-theme — src/dawn-overrides.css
+ *
+ * THE canonical Dawn override layer for Astryx (Dawn Design v1.7 §5/§8).
+ * This file is the single source of Dawn's visual identity on top of
+ * @astryxdesign/theme-neutral: every Dawn app, React or Svelte, renders
+ * these exact values. Do not copy this block into an app or another
+ * package — consume the built theme (dist/dawn.css) or this file via
+ * the package export `@dawn-studio/astryx-theme/overrides.css`.
+ *
+ * It re-declares ONLY tokens that exist in the upstream Astryx semantic
+ * vocabulary (parity is test-enforced), scoped to the "dawn" theme.
+ * Load order: after the neutral theme CSS (the build's dist/dawn.css
+ * already has it appended; standalone use imports it last).
+ *
+ * Contents:
+ *  §8 One Accent — the Dawn teal mapped into the accent token family.
+ *     Values are contrast-verified by test/theme.test.ts:
+ *       on-accent on accent fill:        4.80:1 light / 6.44:1 dark
+ *       text-accent on background-body:  4.94:1 light / 9.25:1 dark
+ *       text-accent on cream surfaces:   5.26:1 light
+ *  §5 No Pure White — every light-mode surface upstream ships as
+ *     #ffffff becomes cream #fbf8f1 (body background was already #f1f1f1
+ *     upstream and is left alone).
+ *  §5 Fonts — Figtree first (upstream), CJK fallbacks added for the
+ *     fleet's Traditional Chinese surfaces.
+ */
+@layer astryx-theme {
+@scope ([data-astryx-theme="dawn"]) to ([data-astryx-theme]) {
+  :scope {
+    /* §8 accent system */
+    --color-accent: light-dark(#0aa79b, #00c2b8);
+    --color-on-accent: #04302a;
+    --color-text-accent: light-dark(#00756c, #2dd4bf);
+    --color-icon-accent: light-dark(#00756c, #2dd4bf);
+    --color-accent-muted: light-dark(#0aa79b29, #00c2b82e);
+    /* §5 No Pure White — cream light surfaces */
+    --color-background-surface: light-dark(#fbf8f1, #262626);
+    --color-background-card: light-dark(#fbf8f1, #1b1b1b);
+    --color-background-popover: light-dark(#fbf8f1, #1b1b1b);
+    --color-syntax-background: light-dark(#fbf8f1, #111111);
+    /* §5 fonts — CJK fallbacks */
+    --font-family-body: Figtree, "Noto Sans TC", "PingFang TC", "PingFang HK", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-family-heading: Figtree, "Noto Sans TC", "PingFang TC", "PingFang HK", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+}
+}
