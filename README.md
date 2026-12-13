@@ -67,6 +67,38 @@ there) was rejected:
 | `@dawn-studio/astryx-theme/neutral.css` | Upstream neutral theme, verbatim (for comparison / fallback) |
 | `@dawn-studio/astryx-theme/overrides.css` | Only the Dawn override layer (`src/dawn-overrides.css`) — for consumers who load neutral themselves and want just the Dawn deltas, appended last |
 
+## Options
+
+CSS only — there is no JS entry, so the config surface is a set of
+**input custom properties** (`package.json` declares
+`"dawn": { "configSurface": "none — CSS tokens only, …" }` for the
+`dawn-config-surface` guard). Each input is registered with `@property`
+in `src/dawn-overrides.css`; its `initial-value` is the default and the
+only copy of that literal. Set any input on the theme scope or any
+ancestor — every token that reads it follows:
+
+```css
+:root {
+  --dawn-accent-light: #0b8f86;
+  --dawn-cream: #f7f3ea;
+}
+```
+
+| Input | Default | Feeds | Why it is an input |
+|---|---|---|---|
+| `--dawn-accent-light` | `#0aa79b` | `--color-accent` (light), `--color-accent-muted` (light, at 0x29 alpha) | Brand accent fill; a sub-brand or white-label surface retints without forking the theme |
+| `--dawn-accent-dark` | `#00c2b8` | `--color-accent` (dark), `--color-accent-muted` (dark, at 0x2e alpha) | Same, dark mode |
+| `--dawn-on-accent` | `#04302a` | `--color-on-accent` | Text/icons on the accent fill must move with it to keep ≥4.5:1 |
+| `--dawn-text-accent-light` | `#00756c` | `--color-text-accent`, `--color-icon-accent` (light) | Accent as text on cream/body; tuned separately from the fill for contrast |
+| `--dawn-text-accent-dark` | `#2dd4bf` | `--color-text-accent`, `--color-icon-accent` (dark) | Same, dark mode |
+| `--dawn-cream` | `#fbf8f1` | light `--color-background-surface` / `-card` / `-popover`, `--color-syntax-background` | §5 No Pure White — one cream for all four surfaces; a print or e-ink surface may want a different paper tone |
+| `--dawn-font-cjk` | `"Noto Sans TC", "PingFang TC", "PingFang HK", "Microsoft JhengHei"` | the CJK slot of `--font-family-body` / `-heading` (between Figtree and the system stack) | Traditional Chinese by default; a Simplified-Chinese or Japanese surface swaps the CJK fallbacks only |
+
+The shipped defaults are contrast-verified by the test suite; when you
+override an accent or cream input, re-check WCAG for your values. The
+suite fails if an input is read but not registered, registered but never
+read, or missing from (or mis-defaulted in) this table.
+
 ## Consumer contract
 
 Set the theme scope and the mode, defaulting to dark (Dawn Design §5 —
@@ -113,7 +145,12 @@ wins from then on):
 - **Render proof** — a real Chromium page consuming `dist/dawn.css`
   with plain CSS asserts computed styles in dark and light (dark card
   `#1b1b1b`, cream card `#fbf8f1`, accent `#00c2b8` / `#0aa79b`,
-  on-accent, text-accent).
+  on-accent, text-accent), and that every `--dawn-*` input set on an
+  ancestor reaches its tokens.
+- **Config surface** — inputs registered = inputs read = README
+  Options rows, each default stated once. `npm run check:config-surface`
+  runs the fleet guard (`dawn-config-surface`); `prepublishOnly` runs
+  build, tests and the guard.
 
 ## Provenance
 

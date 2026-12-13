@@ -24,24 +24,44 @@
  *     upstream and is left alone).
  *  §5 Fonts — Figtree first (upstream), CJK fallbacks added for the
  *     fleet's Traditional Chinese surfaces.
+ *
+ * Config surface (conv-458): the Dawn literals are INPUTS, not constants.
+ * Each `--dawn-*` input below is registered with @property; its
+ * initial-value IS the default — the one and only copy of that literal.
+ * A consumer overrides an input on any ancestor of (or on) the theme
+ * scope, e.g. `:root { --dawn-cream: #f7f3ea; }`, and every token that
+ * reads it follows. Inputs are read via var(), never declared here, so
+ * the Astryx token-vocabulary parity is untouched. README ## Options
+ * lists every input; test/theme.test.ts fails if code and README drift.
+ * Overriding an accent input moves contrast: re-check WCAG for your
+ * values (the shipped defaults are test-verified).
  */
+@property --dawn-accent-light { syntax: '<color>'; inherits: true; initial-value: #0aa79b; }
+@property --dawn-accent-dark { syntax: '<color>'; inherits: true; initial-value: #00c2b8; }
+@property --dawn-on-accent { syntax: '<color>'; inherits: true; initial-value: #04302a; }
+@property --dawn-text-accent-light { syntax: '<color>'; inherits: true; initial-value: #00756c; }
+@property --dawn-text-accent-dark { syntax: '<color>'; inherits: true; initial-value: #2dd4bf; }
+@property --dawn-cream { syntax: '<color>'; inherits: true; initial-value: #fbf8f1; }
+@property --dawn-font-cjk { syntax: '*'; inherits: true; initial-value: "Noto Sans TC", "PingFang TC", "PingFang HK", "Microsoft JhengHei"; }
+
 @layer astryx-theme {
 @scope ([data-astryx-theme="dawn"]) to ([data-astryx-theme]) {
   :scope {
-    /* §8 accent system */
-    --color-accent: light-dark(#0aa79b, #00c2b8);
-    --color-on-accent: #04302a;
-    --color-text-accent: light-dark(#00756c, #2dd4bf);
-    --color-icon-accent: light-dark(#00756c, #2dd4bf);
-    --color-accent-muted: light-dark(#0aa79b29, #00c2b82e);
-    /* §5 No Pure White — cream light surfaces */
-    --color-background-surface: light-dark(#fbf8f1, #262626);
-    --color-background-card: light-dark(#fbf8f1, #1b1b1b);
-    --color-background-popover: light-dark(#fbf8f1, #1b1b1b);
-    --color-syntax-background: light-dark(#fbf8f1, #111111);
-    /* §5 fonts — CJK fallbacks */
-    --font-family-body: Figtree, "Noto Sans TC", "PingFang TC", "PingFang HK", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    --font-family-heading: Figtree, "Noto Sans TC", "PingFang TC", "PingFang HK", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    /* §8 accent system — inputs: --dawn-accent-light/-dark, --dawn-on-accent, --dawn-text-accent-light/-dark */
+    --color-accent: light-dark(var(--dawn-accent-light), var(--dawn-accent-dark));
+    --color-on-accent: var(--dawn-on-accent);
+    --color-text-accent: light-dark(var(--dawn-text-accent-light), var(--dawn-text-accent-dark));
+    --color-icon-accent: light-dark(var(--dawn-text-accent-light), var(--dawn-text-accent-dark));
+    /* muted = the accent at 0x29 / 0x2e alpha, derived so it follows an accent override */
+    --color-accent-muted: light-dark(color-mix(in srgb, var(--dawn-accent-light) 16.08%, transparent), color-mix(in srgb, var(--dawn-accent-dark) 18.04%, transparent));
+    /* §5 No Pure White — cream light surfaces; input: --dawn-cream */
+    --color-background-surface: light-dark(var(--dawn-cream), #262626);
+    --color-background-card: light-dark(var(--dawn-cream), #1b1b1b);
+    --color-background-popover: light-dark(var(--dawn-cream), #1b1b1b);
+    --color-syntax-background: light-dark(var(--dawn-cream), #111111);
+    /* §5 fonts — CJK fallbacks; input: --dawn-font-cjk */
+    --font-family-body: Figtree, var(--dawn-font-cjk), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-family-heading: Figtree, var(--dawn-font-cjk), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
 }
 }

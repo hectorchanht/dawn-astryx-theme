@@ -26,11 +26,31 @@ beforeAll(() => {
   overrides = readFileSync('src/dawn-overrides.css', 'utf8');
 });
 
-/** All custom-property names DECLARED in a stylesheet (not var() uses). */
+/** CSS with comments removed (comments may quote example declarations). */
+function stripComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+/** All custom-property names DECLARED in a stylesheet (not var() uses, not @property registrations). */
 function declaredTokens(css: string): Set<string> {
   const out = new Set<string>();
-  for (const m of css.matchAll(/(--[a-z0-9-]+)\s*:/gi)) out.add(m[1]);
+  for (const m of stripComments(css).matchAll(/(--[a-z0-9-]+)\s*:/gi)) out.add(m[1]);
   return out;
+}
+
+/** Config inputs: `@property --dawn-x { … initial-value: V; }` -> name -> default. */
+function inputDefaults(css: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of stripComments(css).matchAll(/@property\s+(--dawn-[a-z0-9-]+)\s*\{([^}]*)\}/gi)) {
+    const iv = m[2].match(/initial-value\s*:\s*([^;]+);/i);
+    out.set(m[1], iv ? iv[1].trim() : '');
+  }
+  return out;
+}
+
+/** `--dawn-*` inputs the override layer reads through var(). */
+function inputsRead(css: string): Set<string> {
+  return new Set([...stripComments(css).matchAll(/var\(\s*(--dawn-[a-z0-9-]+)/gi)].map((m) => m[1]));
 }
 
 /**
@@ -41,6 +61,7 @@ function declaredTokens(css: string): Set<string> {
  */
 function scopeValues(css: string): Map<string, string> {
   const values = new Map<string, string>();
+  css = stripComments(css);
   for (const block of css.matchAll(/:scope\s*\{/g)) {
     let depth = 1;
     let i = block.index + block[0].length;
@@ -58,9 +79,15 @@ function scopeValues(css: string): Map<string, string> {
   return values;
 }
 
-/** Final declared value of a token in the :scope definition blocks. */
+/** Final declared value of a token in the :scope definition blocks, with
+ *  every `var(--dawn-*)` input replaced by its registered default. */
 function finalValue(css: string, token: string): string {
-  return scopeValues(css).get(token) ?? '';
+  const inputs = inputDefaults(css);
+  return (scopeValues(css).get(token) ?? '').replace(/var\(\s*(--dawn-[a-z0-9-]+)\s*\)/gi, (_, n: string) => {
+    const d = inputs.get(n);
+    if (d === undefined) throw new Error(`${token}: input ${n} is not registered with @property`);
+    return d;
+  });
 }
 
 /** Resolve a token to its [light, dark] hex pair, following var() chains. */
@@ -207,5 +234,72 @@ describe('§5 No Pure White + fonts', () => {
       expect(v, token).toContain('"PingFang TC"');
       expect(v, token).toContain('"Microsoft JhengHei"');
     }
+  });
+});
+
+describe('config surface (conv-458) — --dawn-* inputs', () => {
+  const EXPECTED_INPUTS = [
+    '--dawn-accent-light',
+    '--dawn-accent-dark',
+    '--dawn-on-accent',
+    '--dawn-text-accent-light',
+    '--dawn-text-accent-dark',
+    '--dawn-cream',
+    '--dawn-font-cjk',
+  ];
+  let readme = '';
+  let pkg: Record<string, any> = {};
+  beforeAll(() => {
+    readme = readFileSync('README.md', 'utf8');
+    pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+  });
+
+  /** README `## Options` table rows: `--dawn-x` -> documented default. */
+  function readmeOptions(): Map<string, string> {
+    const sec = readme.split(/^## Options\s*$/m)[1]?.split(/^## /m)[0] ?? '';
+    const rows = new Map<string, string>();
+    for (const line of sec.split('\n')) {
+      const m = line.match(/^\|\s*`(--dawn-[a-z0-9-]+)`\s*\|\s*`([^`]+)`\s*\|/);
+      if (m) rows.set(m[1], m[2].trim());
+    }
+    return rows;
+  }
+
+  it('registers exactly the documented input set', () => {
+    expect([...inputDefaults(overrides).keys()].sort()).toEqual([...EXPECTED_INPUTS].sort());
+  });
+
+  it('every input read via var() is registered (an unregistered input would resolve invalid)', () => {
+    const reg = inputDefaults(overrides);
+    for (const n of inputsRead(overrides)) expect(reg.has(n), `${n} read but not registered`).toBe(true);
+  });
+
+  it('every registered input is read by some token (no dead option)', () => {
+    const read = inputsRead(overrides);
+    for (const n of inputDefaults(overrides).keys()) expect(read.has(n), `${n} registered but never read`).toBe(true);
+  });
+
+  it('README ## Options documents every input with its exact default, and nothing else', () => {
+    const docs = readmeOptions();
+    const reg = inputDefaults(overrides);
+    expect([...docs.keys()].sort(), 'README Options rows vs @property inputs').toEqual([...reg.keys()].sort());
+    for (const [n, d] of reg) expect(docs.get(n), `${n} default in README`).toBe(d);
+  });
+
+  it('each default literal lives once — in its @property initial-value (no second copy)', () => {
+    const code = stripComments(overrides);
+    for (const [n, d] of inputDefaults(overrides)) {
+      const literal = n === '--dawn-font-cjk' ? '"Noto Sans TC"' : d;
+      const count = code.split(literal).length - 1;
+      expect(count, `${literal} (${n}) appears ${count}x`).toBe(1);
+    }
+  });
+
+  it('the built theme carries the registrations (dist/dawn.css)', () => {
+    for (const n of EXPECTED_INPUTS) expect(dawn).toContain(`@property ${n} `);
+  });
+
+  it('package.json declares the CSS-only config-surface opt-out naming the --dawn-* inputs', () => {
+    expect(pkg.dawn?.configSurface).toMatch(/^none — CSS tokens only, configured via --dawn-\* custom properties/);
   });
 });
