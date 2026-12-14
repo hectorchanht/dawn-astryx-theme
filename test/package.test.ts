@@ -1,0 +1,150 @@
+import { readFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { describe, it, expect, beforeAll } from 'vitest';
+
+// Coverage burn 2026-12-14 — paths the existing suite did not pin:
+//  - the published package surface (exports map -> files actually shipped)
+//  - the exact shape and determinism of the build output (cascade order)
+//  - drift between the hand-written dark / font halves of the override
+//    layer and the upstream values they are meant to preserve
+//  - the override layer never touching the neutral scope
+const require = createRequire(import.meta.url);
+
+let upstream = '';
+let dawn = '';
+let neutral = '';
+let overrides = '';
+let pkg: Record<string, any> = {};
+
+beforeAll(() => {
+  execFileSync('node', ['scripts/build.mjs'], { stdio: 'pipe' });
+  upstream = readFileSync(require.resolve('@astryxdesign/theme-neutral/theme.css'), 'utf8');
+  dawn = readFileSync('dist/dawn.css', 'utf8');
+  neutral = readFileSync('dist/neutral.css', 'utf8');
+  overrides = readFileSync('src/dawn-overrides.css', 'utf8');
+  pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+});
+
+const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+
+/** First declared value of `token` in the first `:scope { … }` block of css. */
+function firstScopeValue(css: string, token: string): string {
+  const body = stripComments(css).match(/:scope\s*\{([^}]*)\}/)?.[1] ?? '';
+  const m = body.match(new RegExp(`${token}\\s*:\\s*([^;]+);`));
+  if (!m) throw new Error(`${token} not found in first :scope block`);
+  return m[1].trim();
+}
+
+describe('published package surface', () => {
+  const norm = (p: string) => p.replace(/^\.\//, '');
+
+  it('every exports target exists on disk after build', () => {
+    for (const [key, target] of Object.entries<string>(pkg.exports)) {
+      expect(existsSync(target), `${key} -> ${target}`).toBe(true);
+    }
+  });
+
+  it('every exports target is shipped by the `files` allow-list', () => {
+    const files: string[] = pkg.files.map(norm);
+    for (const [key, target] of Object.entries<string>(pkg.exports)) {
+      if (key === './package.json') continue; // npm always ships package.json
+      expect(files, `${key} -> ${target} not in files`).toContain(norm(target));
+    }
+  });
+
+  it('npm pack ships every exports target plus README, NOTICE and LICENSE', () => {
+    const out = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { encoding: 'utf8' });
+    const shipped = new Set<string>(JSON.parse(out)[0].files.map((f: { path: string }) => f.path));
+    for (const target of Object.values<string>(pkg.exports)) {
+      expect(shipped.has(norm(target)), `${target} missing from tarball`).toBe(true);
+    }
+    for (const f of ['README.md', 'NOTICE', 'LICENSE', 'package.json']) {
+      expect(shipped.has(f), `${f} missing from tarball`).toBe(true);
+    }
+  }, 60_000);
+
+  it('package self-reference resolves each CSS export to the built file', () => {
+    expect(require.resolve(`${pkg.name}/dawn.css`)).toMatch(/dist[\\/]dawn\.css$/);
+    expect(require.resolve(`${pkg.name}/theme.css`)).toMatch(/dist[\\/]dawn\.css$/);
+    expect(require.resolve(`${pkg.name}/neutral.css`)).toMatch(/dist[\\/]neutral\.css$/);
+    expect(require.resolve(`${pkg.name}/overrides.css`)).toMatch(/src[\\/]dawn-overrides\.css$/);
+  });
+
+  it('upstream theme stays a devDependency, never a runtime dependency (no react/core peers leak to consumers)', () => {
+    expect(pkg.dependencies?.['@astryxdesign/theme-neutral']).toBeUndefined();
+    expect(pkg.peerDependencies?.['@astryxdesign/theme-neutral']).toBeUndefined();
+    expect(pkg.devDependencies['@astryxdesign/theme-neutral']).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+});
+
+describe('build output shape', () => {
+  it('dawn.css = header + retargeted upstream + "\\n" + overrides, overrides LAST (same layer + scope: later wins the cascade)', () => {
+    const header = neutral.slice(0, neutral.length - upstream.length);
+    const retargeted = upstream.replaceAll('data-astryx-theme="neutral"', 'data-astryx-theme="dawn"');
+    expect(dawn).toBe(header + retargeted + '\n' + overrides);
+  });
+
+  it('retarget is one-for-one: every upstream neutral scope became a dawn scope', () => {
+    const count = (s: string, needle: string) => s.split(needle).length - 1;
+    const up = count(upstream, 'data-astryx-theme="neutral"');
+    expect(up).toBeGreaterThan(0);
+    expect(count(dawn, 'data-astryx-theme="dawn"')).toBe(up + count(overrides, 'data-astryx-theme="dawn"'));
+  });
+
+  it('build is deterministic: a second run writes byte-identical files', () => {
+    const before = [readFileSync('dist/dawn.css'), readFileSync('dist/neutral.css')];
+    execFileSync('node', ['scripts/build.mjs'], { stdio: 'pipe' });
+    expect(readFileSync('dist/dawn.css').equals(before[0])).toBe(true);
+    expect(readFileSync('dist/neutral.css').equals(before[1])).toBe(true);
+  });
+});
+
+describe('override layer hygiene', () => {
+  it('scopes only to the dawn theme: no neutral selector, no :root/html token writes', () => {
+    const code = stripComments(overrides);
+    expect(code).not.toContain('neutral');
+    expect(code).not.toMatch(/(^|\})\s*(:root|html)\b[^{]*\{/m);
+    expect(code).toMatch(/@scope \(\[data-astryx-theme="dawn"\]\) to \(\[data-astryx-theme\]\)/);
+  });
+
+  it('lives in the upstream astryx-theme layer (unlayered would beat consumer layers; another layer could lose to upstream)', () => {
+    expect(stripComments(overrides)).toMatch(/@layer astryx-theme\s*\{\s*@scope/);
+    expect(upstream).toMatch(/@layer [^;]*astryx-theme[^;]*;/);
+  });
+});
+
+describe('drift guard — hand-written halves must match upstream', () => {
+  // The override layer re-states upstream's DARK surface values and the
+  // upstream font stack. If upstream changes them, Dawn would silently
+  // keep the stale copy.
+  const CREAMED = [
+    '--color-background-surface',
+    '--color-background-card',
+    '--color-background-popover',
+    '--color-syntax-background',
+  ];
+
+  it('dark half of every creamed surface equals the upstream dark value', () => {
+    for (const t of CREAMED) {
+      const upDark = firstScopeValue(upstream, t).match(/light-dark\([^,]+,\s*([^)]+)\)/)?.[1].trim();
+      const dnDark = firstScopeValue(overrides, t).match(/light-dark\(var\(--dawn-cream\),\s*([^)]+)\)/)?.[1].trim();
+      expect(upDark, `${t} upstream`).toBeTruthy();
+      expect(dnDark, `${t} dawn`).toBe(upDark);
+    }
+  });
+
+  it('font stacks equal upstream with only the CJK input inserted after Figtree', () => {
+    for (const t of ['--font-family-body', '--font-family-heading']) {
+      const dn = firstScopeValue(overrides, t).replace(/,\s*var\(--dawn-font-cjk\)/, '');
+      expect(dn, t).toBe(firstScopeValue(upstream, t));
+    }
+  });
+
+  it('every token the layer overrides is declared in upstream\'s first :scope block (overrides replace, not invent)', () => {
+    const body = stripComments(overrides).match(/:scope\s*\{([^}]*)\}/)![1];
+    for (const m of body.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
+      expect(() => firstScopeValue(upstream, m[1]), m[1]).not.toThrow();
+    }
+  });
+});
