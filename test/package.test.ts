@@ -1,6 +1,8 @@
-import { readFileSync, existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect, beforeAll } from 'vitest';
 
 // Coverage burn 2026-12-14 — paths the existing suite did not pin:
@@ -146,5 +148,58 @@ describe('drift guard — hand-written halves must match upstream', () => {
     for (const m of body.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
       expect(() => firstScopeValue(upstream, m[1]), m[1]).not.toThrow();
     }
+  });
+});
+
+// Coverage gap pass 2026-12-22 — failure paths and the artefact consumers get.
+// Each test works in its own temp folder; the shared dist/ is only read.
+function inTemp(fn: (dir: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), 'astryx-package-'));
+  try {
+    fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('build failure path', () => {
+  it('exits non-zero and writes no dist/ when upstream theme-neutral is not installed', () => {
+    inTemp((dir) => {
+      cpSync('scripts', join(dir, 'scripts'), { recursive: true });
+      cpSync('src', join(dir, 'src'), { recursive: true });
+      const r = spawnSync('node', [join(dir, 'scripts/build.mjs')], { cwd: dir, encoding: 'utf8' });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain('@astryxdesign/theme-neutral');
+      expect(existsSync(join(dir, 'dist'))).toBe(false);
+    });
+  });
+});
+
+describe('the packed tarball, as a consumer unpacks it', () => {
+  it('resolves every documented CSS export to the built bytes, with no dependency to install', () => {
+    inTemp((dir) => {
+      const out = execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', dir], { encoding: 'utf8' });
+      const home = join(dir, 'node_modules', ...pkg.name.split('/'));
+      mkdirSync(home, { recursive: true });
+      execFileSync('tar', ['-xzf', join(dir, JSON.parse(out)[0].filename), '-C', home, '--strip-components=1']);
+      writeFileSync(join(dir, 'app.mjs'), '');
+      const consumer = createRequire(join(dir, 'app.mjs'));
+      const css = (name: string) => readFileSync(consumer.resolve(`${pkg.name}/${name}.css`), 'utf8');
+      expect(css('theme')).toBe(dawn);
+      expect(css('dawn')).toBe(dawn);
+      expect(css('neutral')).toBe(neutral);
+      expect(css('overrides')).toBe(overrides);
+      const shipped = JSON.parse(readFileSync(join(home, 'package.json'), 'utf8'));
+      expect(Object.keys({ ...shipped.dependencies, ...shipped.peerDependencies, ...shipped.optionalDependencies })).toEqual([]);
+    });
+  }, 60_000);
+});
+
+describe('publish gate', () => {
+  it('prepublishOnly builds, then tests, then runs the config-surface guard, stopping at the first failure', () => {
+    expect(pkg.scripts.prepublishOnly.split(/\s*&&\s*/)).toEqual(['npm run build', 'npm test', 'npm run check:config-surface']);
+    expect(pkg.scripts.build).toBe('node scripts/build.mjs');
+    expect(pkg.scripts.test).toBe('vitest run');
+    expect(pkg.scripts['check:config-surface']).toMatch(/dawn-test-kit#[0-9a-f]{7,40} dawn-config-surface \.$/);
   });
 });

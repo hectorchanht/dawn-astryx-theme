@@ -235,3 +235,173 @@ describe('documented entry points', () => {
     expect(s.base.background).toBe('rgb(241, 241, 241)');
   }, 30_000);
 });
+
+// Coverage gap pass 2026-12-22 ------------------------------------------------
+
+/** Any computed colour -> [r, g, b, a], channels 0-255. */
+function rgba(c: string): [number, number, number, number] {
+  const srgb = c.match(/^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/);
+  if (srgb) return [+srgb[1] * 255, +srgb[2] * 255, +srgb[3] * 255, Number(srgb[4] ?? 1)];
+  const m = c.match(/^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/);
+  if (!m) throw new Error(`cannot parse colour: "${c}"`);
+  return [+m[1], +m[2], +m[3], Number(m[4] ?? 1)];
+}
+
+/** Paint a translucent colour over an opaque one. */
+function over(top: string, bottom: string): string {
+  const [r, g, b, a] = rgba(top);
+  const base = rgb(bottom);
+  return `rgb(${[r, g, b].map((v, i) => Math.round(v * a + base[i] * (1 - a))).join(', ')})`;
+}
+
+const lowPairs = (pairs: [string, Style][], floor: number) =>
+  pairs.filter(([, s]) => contrast(s) < floor).map(([k, s]) => `${k} ${contrast(s).toFixed(2)}`);
+
+describe('--dawn-* inputs: where they can be set, and what a bad value does', () => {
+  const cta = swatch('cta', '--color-on-accent', '--color-accent');
+  const card = swatch('card', '--color-text-primary', '--color-background-card');
+
+  it('an input set ON the scope element reaches its tokens (README Options: "on the theme scope or any ancestor")', async () => {
+    const s = await render(
+      `<div data-astryx-theme="dawn" style="--dawn-accent-light: #ff0000; --dawn-cream: #f0e0d0">${cta}${card}</div>
+       <div data-astryx-theme="dawn">${swatch('sibling', '--color-on-accent', '--color-accent')}</div>`,
+    );
+    expect(s.cta.background).toBe('rgb(255, 0, 0)');
+    expect(s.card.background).toBe('rgb(240, 224, 208)');
+    expect(s.sibling.background, 'a sibling scope keeps the default').toBe('rgb(10, 167, 155)');
+  }, 30_000);
+
+  it('self-heal: a malformed colour input falls back to the shipped default instead of breaking the token', async () => {
+    const s = await render(`<div data-astryx-theme="dawn">${cta}${card}</div>`, {
+      html: 'data-theme="light" style="--dawn-accent-light: not-a-colour; --dawn-on-accent: 12px; --dawn-cream: #zzz"',
+    });
+    expect(s.cta).toMatchObject({ color: 'rgb(4, 48, 42)', background: 'rgb(10, 167, 155)' });
+    expect(s.card.background).toBe('rgb(251, 248, 241)');
+  }, 30_000);
+});
+
+describe('mode selection without data-theme', () => {
+  const body = `<div data-astryx-theme="dawn">${swatch('card', '--color-text-primary', '--color-background-card')}</div>`;
+
+  it('the package does not pick dark by itself: no data-theme renders light, even when the OS prefers dark', async () => {
+    // Pins why the README contract makes the app write data-theme="dark" on <html>.
+    for (const colorScheme of ['light', 'dark'] as const) {
+      const { card } = await render(body, { html: '', context: { colorScheme } });
+      expect(card.background, `OS ${colorScheme}`).toBe('rgb(251, 248, 241)');
+    }
+  }, 30_000);
+
+  it('an explicit data-theme beats the OS preference, both ways', async () => {
+    const dark = await render(body, { html: 'data-theme="dark"', context: { colorScheme: 'light' } });
+    const light = await render(body, { html: 'data-theme="light"', context: { colorScheme: 'dark' } });
+    expect(dark.card.background).toBe('rgb(27, 27, 27)');
+    expect(light.card.background).toBe('rgb(251, 248, 241)');
+  }, 30_000);
+});
+
+describe('fonts reach real text, not only the token', () => {
+  it('plain text and headings inside the scope compute to the CJK stack; text outside does not', async () => {
+    const s = await render(`<p id="outside">x</p>
+      <div data-astryx-theme="dawn"><span id="text">x</span><h1 id="h1">x</h1><h6 id="h6">x</h6></div>`);
+    for (const id of ['text', 'h1', 'h6']) expect(s[id].font, id).toMatch(/^Figtree, "Noto Sans TC", "PingFang TC"/);
+    expect(s.outside.font).not.toContain('Figtree');
+  }, 30_000);
+});
+
+describe('rendered contrast of the pairs the earlier matrix skips', () => {
+  const HUES = ['red', 'orange', 'yellow', 'green', 'teal', 'cyan', 'blue', 'purple', 'pink', 'gray'];
+  const STATUS = ['info', 'success', 'warning', 'error'];
+  const SYNTAX = ['keyword', 'string', 'comment', 'number', 'function', 'type', 'variable', 'operator', 'constant'];
+
+  for (const mode of ['light', 'dark']) {
+    const html = `data-theme="${mode}"`;
+
+    it(`${mode}: status fills and the remaining syntax colours >= 4.5:1`, async () => {
+      const pairs = [
+        ...STATUS.map((s) => [`--color-on-${s}`, `--color-${s}`]),
+        ...SYNTAX.map((t) => [`--color-syntax-${t}`, '--color-syntax-background']),
+      ];
+      const s = await render(
+        `<div data-astryx-theme="dawn">${pairs.map(([f, b]) => swatch(`${f}|${b}`, f, b)).join('')}</div>`,
+        { html },
+      );
+      expect(Object.keys(s)).toHaveLength(pairs.length);
+      expect(lowPairs(Object.entries(s), 4.5)).toEqual([]);
+    }, 30_000);
+
+    it(`${mode}: badge and destructive-button component rules survive the retarget and stay >= 4.5:1`, async () => {
+      const variants = ['neutral', ...HUES];
+      const s = await render(
+        `<div data-astryx-theme="dawn">${swatch('card', '--color-text-primary', '--color-background-card')}
+          ${variants.map((v) => `<b id="${v}" class="astryx-badge" data-variant="${v}">x</b>`).join('')}
+          <button id="destructive" class="astryx-button" data-variant="destructive">x</button></div>`,
+        { html },
+      );
+      const painted = [...variants, 'destructive'].map((id): [string, Style] => {
+        expect(rgba(s[id].background)[3], `${id} has a fill`).toBeGreaterThan(0);
+        return [id, { ...s[id], background: over(s[id].background, s.card.background) }];
+      });
+      expect(lowPairs(painted, 4.5)).toEqual([]);
+    }, 30_000);
+
+    /** Text tokens painted on the translucent accent-muted tint, composited over each surface. */
+    const onTint = async (tokens: string[]) => {
+      const backs = ['body', 'surface', 'card', 'popover'];
+      const s = await render(
+        `<div data-astryx-theme="dawn">${backs.map((b) => swatch(b, '--color-text-primary', `--color-background-${b}`)).join('')}
+          <div class="astryx-item" data-selected="selected">${tokens
+            .map((t) => swatch(`text-${t}`, `--color-text-${t}`, '--color-accent-muted'))
+            .join('')}</div></div>`,
+        { html },
+      );
+      return tokens.flatMap((t) =>
+        backs.map((b): [string, Style] => [
+          `${t} on accent-muted over ${b}`,
+          { ...s[`text-${t}`], background: over(s[`text-${t}`].background, s[b].background) },
+        ]),
+      );
+    };
+
+    it(`${mode}: primary and secondary text on the accent-muted tint (selected item) >= 4.5:1`, async () => {
+      expect(lowPairs(await onTint(['primary', 'secondary']), 4.5)).toEqual([]);
+    }, 30_000);
+
+    // BUG (light only): README §8 promises >= 4.5:1 "wherever a token carries
+    // text, in both modes"; text-accent on accent-muted is 4.22 over body and
+    // 4.46 over surface/card/popover.
+    (mode === 'light' ? it.fails : it)(
+      `${mode === 'light' ? 'BUG ' : ''}${mode}: text-accent on the accent-muted tint >= 4.5:1`,
+      async () => {
+        expect(lowPairs(await onTint(['accent']), 4.5)).toEqual([]);
+      },
+      30_000,
+    );
+  }
+});
+
+describe('[data-astryx-media-dark-page] islands', () => {
+  // Upstream keys these on data-theme on the SCOPE element, so set it there.
+  const island = (theme: string) =>
+    `<div data-astryx-theme="${theme}" data-theme="dark"><div data-astryx-media-dark-page="light">
+      ${swatch('cta', '--color-on-accent', '--color-accent')}
+      ${swatch('text', '--color-text-primary', '--color-accent')}
+    </div></div>`;
+  const html = 'data-theme="dark"';
+
+  it('dawn: the island flips to dark-on-light text on a dark page (rule survives the retarget)', async () => {
+    const s = await render(island('dawn'), { html });
+    expect(s.text.color).toBe('rgb(17, 17, 17)');
+    expect(s.cta.background).toBe('rgb(17, 17, 17)');
+  }, 30_000);
+
+  it('upstream neutral keeps on-accent readable there (baseline)', async () => {
+    const s = await render(island('neutral'), { html, sheets: ['dist/neutral.css'] });
+    expect(contrast(s.cta)).toBeGreaterThanOrEqual(4.5);
+  }, 30_000);
+
+  // BUG: same root cause as the light-island bug above (one on-accent for both modes).
+  it.fails('BUG Dawn on-accent is readable on the near-black accent', async () => {
+    const s = await render(island('dawn'), { html });
+    expect(contrast(s.cta)).toBeGreaterThanOrEqual(4.5);
+  }, 30_000);
+});
