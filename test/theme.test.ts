@@ -247,16 +247,14 @@ describe('config surface (conv-458) — --dawn-* inputs', () => {
     '--dawn-cream',
     '--dawn-font-cjk',
   ];
-  let readme = '';
   let pkg: Record<string, any> = {};
   beforeAll(() => {
-    readme = readFileSync('README.md', 'utf8');
     pkg = JSON.parse(readFileSync('package.json', 'utf8'));
   });
 
   /** README `## Options` table rows: `--dawn-x` -> documented default. */
-  function readmeOptions(): Map<string, string> {
-    const sec = readme.split(/^## Options\s*$/m)[1]?.split(/^## /m)[0] ?? '';
+  function readmeOptions(file: string): Map<string, string> {
+    const sec = readFileSync(file, 'utf8').split(/^## Options\s*$/m)[1]?.split(/^## /m)[0] ?? '';
     const rows = new Map<string, string>();
     for (const line of sec.split('\n')) {
       const m = line.match(/^\|\s*`(--dawn-[a-z0-9-]+)`\s*\|\s*`([^`]+)`\s*\|/);
@@ -279,11 +277,12 @@ describe('config surface (conv-458) — --dawn-* inputs', () => {
     for (const n of inputDefaults(overrides).keys()) expect(read.has(n), `${n} registered but never read`).toBe(true);
   });
 
-  it('README ## Options documents every input with its exact default, and nothing else', () => {
-    const docs = readmeOptions();
+  // Both languages carry the table; the headings and token cells stay English in each.
+  it.each(['README.md', 'README.en.md'])('%s ## Options documents every input with its exact default, and nothing else', (file) => {
+    const docs = readmeOptions(file);
     const reg = inputDefaults(overrides);
-    expect([...docs.keys()].sort(), 'README Options rows vs @property inputs').toEqual([...reg.keys()].sort());
-    for (const [n, d] of reg) expect(docs.get(n), `${n} default in README`).toBe(d);
+    expect([...docs.keys()].sort(), `${file} Options rows vs @property inputs`).toEqual([...reg.keys()].sort());
+    for (const [n, d] of reg) expect(docs.get(n), `${n} default in ${file}`).toBe(d);
   });
 
   it('each default literal lives once — in its @property initial-value (no second copy)', () => {
