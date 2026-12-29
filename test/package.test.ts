@@ -203,3 +203,54 @@ describe('publish gate', () => {
     expect(pkg.scripts['check:config-surface']).toMatch(/dawn-test-kit#[0-9a-f]{7,40} dawn-config-surface \.$/);
   });
 });
+
+// Coverage burn 2026-12-28 ----------------------------------------------------
+
+describe('README language switch', () => {
+  it('npm ships every relative link target of both READMEs', () => {
+    const out = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { encoding: 'utf8' });
+    const shipped = JSON.parse(out)[0].files.map((f: { path: string }) => f.path);
+    for (const file of ['README.md', 'README.en.md']) {
+      const links = [...readFileSync(file, 'utf8').matchAll(/\]\((?!https?:|#)([^)#]+)/g)].map((m) => m[1]);
+      expect(links.length, `${file} has relative links`).toBeGreaterThan(0);
+      for (const l of links) expect(shipped, `${file} -> ${l}`).toContain(l);
+    }
+  }, 60_000);
+});
+
+describe('build retarget guard, against a fake upstream', () => {
+  /** Run the real build script on an upstream whose scope selector is written as `selector`. */
+  function buildWith(selector: string, check: (r: { status: number | null; dawn: string }) => void) {
+    inTemp((dir) => {
+      cpSync('scripts', join(dir, 'scripts'), { recursive: true });
+      cpSync('src', join(dir, 'src'), { recursive: true });
+      const up = join(dir, 'node_modules/@astryxdesign/theme-neutral');
+      mkdirSync(up, { recursive: true });
+      writeFileSync(join(up, 'package.json'), '{"name":"@astryxdesign/theme-neutral","exports":{"./theme.css":"./theme.css"}}');
+      writeFileSync(join(up, 'theme.css'), `@scope (${selector}) { :scope { --color-x: red; } }\n`);
+      const { status } = spawnSync('node', [join(dir, 'scripts/build.mjs')], { cwd: dir });
+      const css = join(dir, 'dist/dawn.css');
+      check({ status, dawn: existsSync(css) ? readFileSync(css, 'utf8') : '' });
+    });
+  }
+
+  it('control: the double-quoted selector is retargeted', () => {
+    buildWith('[data-astryx-theme="neutral"]', ({ status, dawn }) => {
+      expect(status).toBe(0);
+      expect(dawn).toContain('@scope ([data-astryx-theme="dawn"]) { :scope { --color-x: red; } }');
+    });
+  });
+
+  // BUG: the "scope retarget incomplete" check looks for the same string that
+  // replaceAll just removed, so it can never fire. An upstream written with
+  // other quotes (e.g. minified) builds with exit 0 and a dawn.css whose base
+  // tokens are still scoped to neutral.
+  it.fails.each([['unquoted', '[data-astryx-theme=neutral]'], ['single-quoted', "[data-astryx-theme='neutral']"]])(
+    'BUG %s selector: the build retargets it or exits non-zero',
+    (_name, selector) => {
+      buildWith(selector, ({ status, dawn }) => {
+        expect(status !== 0 || !/data-astryx-theme=['"]?neutral/.test(dawn)).toBe(true);
+      });
+    },
+  );
+});

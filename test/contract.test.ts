@@ -405,3 +405,80 @@ describe('[data-astryx-media-dark-page] islands', () => {
     expect(contrast(s.cta)).toBeGreaterThanOrEqual(4.5);
   }, 30_000);
 });
+
+// Coverage burn 2026-12-28 ----------------------------------------------------
+
+describe('media islands keep the Dawn surfaces and text-accent', () => {
+  // Today upstream swaps only text-primary, icon-primary and accent inside an
+  // island. Later releases (seen in 0.7.32) also re-declare surfaces and
+  // text-accent there, and the override layer only writes on :scope, so raising
+  // the pin would bring back pure white. These tests must stay green on a bump.
+  const SURFACES = ['surface', 'card', 'popover'];
+  const CREAM = 'rgb(251, 248, 241)';
+  const DARK: Record<string, string> = { surface: 'rgb(38, 38, 38)', card: 'rgb(27, 27, 27)', popover: 'rgb(27, 27, 27)' };
+  const LINK = { light: 'rgb(0, 117, 108)', dark: 'rgb(45, 212, 191)' };
+
+  const cases: [name: string, attr: string, scopeAttr: string, page: string, mode: 'light' | 'dark'][] = [
+    ['light island on a dark page', 'data-astryx-media="light"', '', 'dark', 'light'],
+    ['light island on a light page', 'data-astryx-media="light"', '', 'light', 'light'],
+    ['dark island on a light page', 'data-astryx-media="dark"', '', 'light', 'dark'],
+    ['dark island on a dark page', 'data-astryx-media="dark"', '', 'dark', 'dark'],
+    ['dark-page island on a dark scope', 'data-astryx-media-dark-page="light"', 'data-theme="dark"', 'dark', 'light'],
+  ];
+
+  it.each(cases)('%s', async (_name, attr, scopeAttr, page, mode) => {
+    const s = await render(
+      `<div data-astryx-theme="dawn" ${scopeAttr}><div ${attr}>
+        ${SURFACES.map((b) => swatch(b, '--color-text-accent', `--color-background-${b}`)).join('')}</div></div>`,
+      { html: `data-theme="${page}"` },
+    );
+    for (const b of SURFACES) {
+      expect(s[b], b).toMatchObject({ color: LINK[mode], background: mode === 'light' ? CREAM : DARK[b] });
+      expect(contrast(s[b]), `text-accent on ${b}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }, 30_000);
+});
+
+describe('tinted cards: text on the hue backgrounds', () => {
+  const HUES = ['blue', 'cyan', 'green', 'orange', 'pink', 'purple', 'red', 'teal', 'yellow'];
+
+  /** [name, painted style] of each text role on each hue, composited over the card surface. */
+  async function onHues(mode: string, tokens: string[]): Promise<[string, Style][]> {
+    const { card, ...tinted } = await render(
+      `<div data-astryx-theme="dawn">${swatch('card', '--color-text-primary', '--color-background-card')}${HUES.map(
+        (h) =>
+          `<div class="astryx-card" data-variant="${h}">${tokens
+            .map((t) => swatch(`${t}|${h}`, `--color-text-${t}`, `--color-background-${h}`))
+            .join('')}</div>`,
+      ).join('')}</div>`,
+      { html: `data-theme="${mode}"` },
+    );
+    expect(Object.keys(tinted)).toHaveLength(HUES.length * tokens.length);
+    return Object.entries(tinted).map(([k, v]) => [k, { ...v, background: over(v.background, card.background) }]);
+  }
+
+  for (const mode of ['light', 'dark']) {
+    it(`${mode}: primary and secondary text >= 4.5:1 on every hue`, async () => {
+      const painted = await onHues(mode, ['primary', 'secondary']);
+      expect(new Set(painted.map(([, v]) => v.background)).size, 'each hue paints its own fill').toBe(HUES.length);
+      expect(lowPairs(painted, 4.5)).toEqual([]);
+    }, 30_000);
+
+    // BUG (light only): same README §8 promise as the accent-muted case above;
+    // text-accent is 3.66 (pink) to 4.34 (yellow) on all nine hues.
+    (mode === 'light' ? it.fails : it)(
+      `${mode === 'light' ? 'BUG ' : ''}${mode}: text-accent >= 4.5:1 on every hue`,
+      async () => {
+        expect(lowPairs(await onHues(mode, ['accent']), 4.5)).toEqual([]);
+      },
+      30_000,
+    );
+  }
+});
+
+describe('the English README', () => {
+  it('names the upstream version that is actually built', () => {
+    const { version } = JSON.parse(readFileSync(join(dirname(upstreamCss), '../package.json'), 'utf8'));
+    expect(readFileSync('README.en.md', 'utf8')).toContain(`@astryxdesign/theme-neutral@${version}`);
+  });
+});
