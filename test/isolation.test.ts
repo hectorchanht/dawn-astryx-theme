@@ -1,39 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { chromium } from 'playwright-core';
+import { launchChromium } from './helpers';
 
 // Coverage burn 2026-12-14 — scope isolation in a real browser.
 // A page may load BOTH dist/neutral.css and dist/dawn.css (an app mid-
 // migration, an embedded widget). The `@scope (…) to ([data-astryx-theme])`
 // donut must keep each theme inside its own subtree, both nestings, and
 // load order must not matter.
-
-function findChromium(): string {
-  const bases = [
-    process.env.PLAYWRIGHT_BROWSERS_PATH,
-    join(homedir(), '.cache/ms-playwright'),
-    join(homedir(), 'Library/Caches/ms-playwright'),
-  ].filter((b): b is string => !!b && existsSync(b));
-  for (const base of bases) {
-    for (const dir of readdirSync(base).sort().reverse()) {
-      for (const rel of [
-        'chrome-headless-shell-linux64/chrome-headless-shell',
-        'chrome-linux64/chrome',
-        'chrome-headless-shell-mac-arm64/chrome-headless-shell',
-        'chrome-headless-shell-mac-x64/chrome-headless-shell',
-        'chrome-headless-shell-mac/chrome-headless-shell',
-      ]) {
-        const p = join(base, dir, rel);
-        if (existsSync(p)) return p;
-      }
-    }
-  }
-  throw new Error('no cached chromium found');
-}
 
 const css = (f: string) => pathToFileURL(join(process.cwd(), 'dist', f)).href;
 
@@ -57,12 +34,12 @@ const PAGE = (sheets: string[]) => `<!doctype html>
 </html>`;
 
 describe('scope isolation (real Chromium, dawn + neutral on one page)', () => {
-  let browser: Awaited<ReturnType<typeof chromium.launch>>;
+  let browser: Awaited<ReturnType<typeof launchChromium>>;
   const dirs: string[] = [];
 
   beforeAll(async () => {
     execFileSync('node', ['scripts/build.mjs'], { stdio: 'pipe' });
-    browser = await chromium.launch({ executablePath: findChromium() });
+    browser = await launchChromium();
   }, 60_000);
 
   afterAll(async () => {

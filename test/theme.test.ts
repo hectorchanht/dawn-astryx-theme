@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { describe, it, expect, beforeAll } from 'vitest';
+import { contrastOf as contrast, stripComments } from './helpers';
 
 // The Dawn theme artefact's contract (Dawn Design v1.7 §5/§8):
 //  - token-vocabulary parity with @astryxdesign/theme-neutral (no token
@@ -25,11 +26,6 @@ beforeAll(() => {
   dawn = readFileSync('dist/dawn.css', 'utf8');
   overrides = readFileSync('src/dawn-overrides.css', 'utf8');
 });
-
-/** CSS with comments removed (comments may quote example declarations). */
-function stripComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, '');
-}
 
 /** All custom-property names DECLARED in a stylesheet (not var() uses, not @property registrations). */
 function declaredTokens(css: string): Set<string> {
@@ -101,19 +97,6 @@ function lightDark(css: string, token: string, seen = new Set<string>()): [strin
   const ref = v.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
   if (ref) return lightDark(css, ref[1], seen);
   throw new Error(`${token}: cannot resolve "${v}" to a light/dark hex pair`);
-}
-
-function luminance(hex: string): number {
-  const c = hex.replace('#', '').slice(0, 6);
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(c.substr(i, 2), 16) / 255)
-    .map((s) => (s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrast(a: string, b: string): number {
-  const x = luminance(a);
-  const y = luminance(b);
-  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
 describe('build output', () => {

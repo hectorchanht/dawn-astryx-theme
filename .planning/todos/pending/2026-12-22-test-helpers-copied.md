@@ -19,3 +19,7 @@ Each new browser suite copied `findChromium`. `stripComments`, `luminance` and `
 ## Fix
 
 Reuse `chromium.launch()` from playwright-core, which finds its own matching browser build, and install that build in CI. Move the other helpers into one shared test file. Related: coverage gap G12.
+
+## Update 2027-01-01
+
+The copies are gone: every suite imports from `test/helpers.ts`. Left to do: replace `findChromium` there with playwright-core's own browser lookup.

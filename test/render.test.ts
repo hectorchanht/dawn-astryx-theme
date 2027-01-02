@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { chromium } from 'playwright-core';
+import { launchChromium } from './helpers';
 
 // Render proof: the built theme must actually resolve through a real
 // browser's cascade — @scope + light-dark() + color-scheme — in a plain
@@ -12,29 +12,6 @@ import { chromium } from 'playwright-core';
 // This is the exact consumption shape a React app uses; the Svelte
 // context is proven by @dawn-studio/astryx-svelte's own suite, which
 // consumes this package's built CSS.
-
-function findChromium(): string {
-  // Playwright's browser cache: PLAYWRIGHT_BROWSERS_PATH, else the per-OS
-  // default (~/.cache on Linux, ~/Library/Caches on macOS). Newest build first.
-  const bases = [
-    process.env.PLAYWRIGHT_BROWSERS_PATH,
-    join(homedir(), '.cache/ms-playwright'),
-    join(homedir(), 'Library/Caches/ms-playwright'),
-  ].filter((b): b is string => !!b && existsSync(b));
-  const candidates: string[] = [];
-  for (const base of bases) {
-    for (const dir of readdirSync(base).sort().reverse()) {
-      candidates.push(join(base, dir, 'chrome-headless-shell-linux64/chrome-headless-shell'));
-      candidates.push(join(base, dir, 'chrome-linux64/chrome'));
-      for (const arch of ['mac-arm64', 'mac-x64', 'mac']) {
-        candidates.push(join(base, dir, `chrome-headless-shell-${arch}/chrome-headless-shell`));
-      }
-    }
-  }
-  const found = candidates.find((p) => existsSync(p));
-  if (!found) throw new Error(`no cached chromium found under ${bases.join(', ') || 'any ms-playwright cache'}`);
-  return found;
-}
 
 const PAGE = (mode: 'dark' | 'light', cssUrl: string, rootStyle = '') => `<!doctype html>
 <html data-theme="${mode}" style="${rootStyle}">
@@ -50,11 +27,11 @@ const PAGE = (mode: 'dark' | 'light', cssUrl: string, rootStyle = '') => `<!doct
 </html>`;
 
 describe('render proof (real Chromium, plain-CSS consumption)', () => {
-  let browser: Awaited<ReturnType<typeof chromium.launch>>;
+  let browser: Awaited<ReturnType<typeof launchChromium>>;
 
   beforeAll(async () => {
     execFileSync('node', ['scripts/build.mjs'], { stdio: 'pipe' });
-    browser = await chromium.launch({ executablePath: findChromium() });
+    browser = await launchChromium();
   }, 60_000);
 
   afterAll(async () => {

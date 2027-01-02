@@ -1,11 +1,7 @@
-import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { homedir, tmpdir } from 'node:os';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { chromium, type BrowserContextOptions } from 'playwright-core';
+import { describe, it, expect } from 'vitest';
+import { contrast, over, rgba, swatch, upstreamCss, useBuiltTree, type Style } from './helpers';
 
 // Coverage burn 2026-12-21 — consumer-contract paths no other suite renders:
 //  - the build from a clean tree, run from a foreign cwd
@@ -17,107 +13,14 @@ import { chromium, type BrowserContextOptions } from 'playwright-core';
 // `it.fails` marks a KNOWN PRODUCT BUG: the body states the correct
 // behaviour. Once the product is fixed the test goes red — change it to `it`.
 //
-// Builds into its own temp tree, so it never races the suites that rewrite
-// the shared dist/ in parallel.
-const require = createRequire(import.meta.url);
-const upstreamCss = require.resolve('@astryxdesign/theme-neutral/theme.css');
-
-let tree = '';
-let browser: Awaited<ReturnType<typeof chromium.launch>>;
-
-function findChromium(): string {
-  const bases = [
-    process.env.PLAYWRIGHT_BROWSERS_PATH,
-    join(homedir(), '.cache/ms-playwright'),
-    join(homedir(), 'Library/Caches/ms-playwright'),
-  ].filter((b): b is string => !!b && existsSync(b));
-  for (const base of bases) {
-    for (const dir of readdirSync(base).sort().reverse()) {
-      for (const rel of [
-        'chrome-headless-shell-linux64/chrome-headless-shell',
-        'chrome-linux64/chrome',
-        'chrome-headless-shell-mac-arm64/chrome-headless-shell',
-        'chrome-headless-shell-mac-x64/chrome-headless-shell',
-        'chrome-headless-shell-mac/chrome-headless-shell',
-      ]) {
-        const p = join(base, dir, rel);
-        if (existsSync(p)) return p;
-      }
-    }
-  }
-  throw new Error('no cached chromium found');
-}
-
-beforeAll(async () => {
-  tree = mkdtempSync(join(tmpdir(), 'astryx-contract-'));
-  cpSync('scripts', join(tree, 'scripts'), { recursive: true });
-  cpSync('src', join(tree, 'src'), { recursive: true });
-  // …/node_modules/@astryxdesign/theme-neutral/dist/theme.css -> …/node_modules
-  symlinkSync(join(dirname(upstreamCss), '../../..'), join(tree, 'node_modules'), 'dir');
-  mkdirSync(join(tree, 'elsewhere'));
-  execFileSync('node', [join(tree, 'scripts/build.mjs')], { cwd: join(tree, 'elsewhere'), stdio: 'pipe' });
-  browser = await chromium.launch({ executablePath: findChromium() });
-}, 60_000);
-
-afterAll(async () => {
-  await browser?.close();
-  if (tree) rmSync(tree, { recursive: true, force: true });
-});
-
-type Style = { color: string; background: string; font: string; size: string };
-let pageNo = 0;
-
-/** Render `body` with the given sheets; computed style of every element with an id. */
-async function render(
-  body: string,
-  { sheets = ['dist/dawn.css'], html = 'data-theme="light"', context = {} as BrowserContextOptions } = {},
-): Promise<Record<string, Style>> {
-  const file = join(tree, `page-${pageNo++}.html`);
-  const links = sheets.map((s) => `<link rel="stylesheet" href="${pathToFileURL(join(tree, s)).href}">`).join('');
-  writeFileSync(file, `<!doctype html><html ${html}><head>${links}</head><body>${body}</body></html>`);
-  const ctx = await browser.newContext(context);
-  try {
-    const page = await ctx.newPage();
-    await page.goto(pathToFileURL(file).href, { waitUntil: 'load' });
-    return await page.evaluate(() =>
-      Object.fromEntries(
-        [...document.querySelectorAll('[id]')].map((el) => {
-          const cs = getComputedStyle(el);
-          return [el.id, { color: cs.color, background: cs.backgroundColor, font: cs.fontFamily, size: cs.fontSize }];
-        }),
-      ),
-    );
-  } finally {
-    await ctx.close();
-  }
-}
-
-/** Element painting `fg` on `bg` tokens. */
-const swatch = (id: string, fg: string, bg: string) =>
-  `<i id="${id}" style="color: var(${fg}); background: var(${bg})">x</i>`;
-
-function rgb(c: string): number[] {
-  const m = c.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
-  if (!m) throw new Error(`not an opaque rgb() colour: "${c}"`);
-  return m.slice(1).map(Number);
-}
-
-function luminance(c: string): number {
-  const [r, g, b] = rgb(c)
-    .map((v) => v / 255)
-    .map((s) => (s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrast({ color, background }: Style): number {
-  const [hi, lo] = [luminance(color), luminance(background)].sort((a, b) => b - a);
-  return (hi + 0.05) / (lo + 0.05);
-}
+// useBuiltTree builds into a temp tree, so this never races the suites that
+// rewrite the shared dist/ in parallel.
+const { path, render } = useBuiltTree('astryx-contract-');
 
 describe('build from a clean tree', () => {
   it('creates dist/ next to the script, not in the cwd', () => {
-    expect(readdirSync(join(tree, 'dist')).sort()).toEqual(['dawn.css', 'neutral.css']);
-    expect(readdirSync(join(tree, 'elsewhere'))).toEqual([]);
+    expect(readdirSync(path('dist')).sort()).toEqual(['dawn.css', 'neutral.css']);
+    expect(readdirSync(path('elsewhere'))).toEqual([]);
   });
 
   it('NOTICE and README name the upstream version that is actually built', () => {
@@ -237,22 +140,6 @@ describe('documented entry points', () => {
 });
 
 // Coverage gap pass 2026-12-22 ------------------------------------------------
-
-/** Any computed colour -> [r, g, b, a], channels 0-255. */
-function rgba(c: string): [number, number, number, number] {
-  const srgb = c.match(/^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/);
-  if (srgb) return [+srgb[1] * 255, +srgb[2] * 255, +srgb[3] * 255, Number(srgb[4] ?? 1)];
-  const m = c.match(/^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/);
-  if (!m) throw new Error(`cannot parse colour: "${c}"`);
-  return [+m[1], +m[2], +m[3], Number(m[4] ?? 1)];
-}
-
-/** Paint a translucent colour over an opaque one. */
-function over(top: string, bottom: string): string {
-  const [r, g, b, a] = rgba(top);
-  const base = rgb(bottom);
-  return `rgb(${[r, g, b].map((v, i) => Math.round(v * a + base[i] * (1 - a))).join(', ')})`;
-}
 
 const lowPairs = (pairs: [string, Style][], floor: number) =>
   pairs.filter(([, s]) => contrast(s) < floor).map(([k, s]) => `${k} ${contrast(s).toFixed(2)}`);

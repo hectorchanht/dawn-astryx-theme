@@ -1,9 +1,10 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, beforeAll } from 'vitest';
+import { nodeModules, stripComments } from './helpers';
 
 // Coverage burn 2026-12-14 — paths the existing suite did not pin:
 //  - the published package surface (exports map -> files actually shipped)
@@ -27,8 +28,6 @@ beforeAll(() => {
   overrides = readFileSync('src/dawn-overrides.css', 'utf8');
   pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 });
-
-const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 /** First declared value of `token` in the first `:scope { … }` block of css. */
 function firstScopeValue(css: string, token: string): string {
@@ -253,4 +252,23 @@ describe('build retarget guard, against a fake upstream', () => {
       });
     },
   );
+});
+
+// Coverage burn 2027-01-01 ----------------------------------------------------
+
+describe('packing a clean checkout', () => {
+  // BUG (G5): dist/ is git-ignored and no prepare/prepack script builds it, so
+  // `npm pack` on a fresh clone succeeds and ships exports that point at
+  // nothing. `npm publish` is safe (prepublishOnly builds).
+  it.fails('BUG every exports target is in the tarball', () => {
+    inTemp((dir) => {
+      const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+      for (const f of tracked.filter((f) => !f.startsWith('.planning/'))) cpSync(f, join(dir, f), { recursive: true });
+      // what a build script would need
+      symlinkSync(nodeModules, join(dir, 'node_modules'), 'dir');
+      const out = execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: dir, encoding: 'utf8' });
+      const shipped = JSON.parse(out.slice(out.indexOf('[')))[0].files.map((f: { path: string }) => `./${f.path}`);
+      expect(Object.values<string>(pkg.exports).filter((t) => !shipped.includes(t))).toEqual([]);
+    });
+  }, 60_000);
 });
